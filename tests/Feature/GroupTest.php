@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Group;
+use App\Models\GroupMember;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 
 uses(RefreshDatabase::class);
@@ -132,4 +133,217 @@ it('can take screenshots for visual regression testing', function () {
 
     // For now, just ensure pages load without errors
     $pages->assertNoJavascriptErrors();
+});
+
+// Join flow tests
+it('can check name availability', function () {
+    $group = Group::create([
+        'id' => 'test-group-id',
+        'name' => 'Test Group',
+        'created_by_local_user_id' => 'test-user-id',
+    ]);
+
+    $response = $this->post("/g/{$group->id}/check-name", [
+        'name' => 'John Doe'
+    ]);
+
+    $response->assertStatus(200);
+    $response->assertJson([
+        'available' => true,
+        'message' => 'Name is available.'
+    ]);
+});
+
+it('rejects duplicate names', function () {
+    $group = Group::create([
+        'id' => 'test-group-id',
+        'name' => 'Test Group',
+        'created_by_local_user_id' => 'test-user-id',
+    ]);
+
+    // Create a member with the name
+    GroupMember::create([
+        'group_id' => $group->id,
+        'local_user_id' => 'existing-user-id',
+        'name' => 'John Doe',
+        'joined_at' => now(),
+    ]);
+
+    $response = $this->post("/g/{$group->id}/check-name", [
+        'name' => 'John Doe'
+    ]);
+
+    $response->assertStatus(200);
+    $response->assertJson([
+        'available' => false,
+        'message' => 'Name already taken in this group.'
+    ]);
+});
+
+it('can join group with valid name', function () {
+    $group = Group::create([
+        'id' => 'test-group-id',
+        'name' => 'Test Group',
+        'created_by_local_user_id' => 'test-user-id',
+    ]);
+
+    $response = $this->post("/g/{$group->id}/join", [
+        'name' => 'John Doe',
+        'local_user_id' => 'new-user-id'
+    ]);
+
+    $response->assertStatus(200);
+    $response->assertJson([
+        'success' => true,
+        'message' => 'Successfully joined the group!'
+    ]);
+
+    $this->assertDatabaseHas('group_members', [
+        'group_id' => $group->id,
+        'local_user_id' => 'new-user-id',
+        'name' => 'John Doe',
+    ]);
+});
+
+it('rejects joining with duplicate name', function () {
+    $group = Group::create([
+        'id' => 'test-group-id',
+        'name' => 'Test Group',
+        'created_by_local_user_id' => 'test-user-id',
+    ]);
+
+    // Create a member with the name
+    GroupMember::create([
+        'group_id' => $group->id,
+        'local_user_id' => 'existing-user-id',
+        'name' => 'John Doe',
+        'joined_at' => now(),
+    ]);
+
+    $response = $this->post("/g/{$group->id}/join", [
+        'name' => 'John Doe',
+        'local_user_id' => 'new-user-id'
+    ]);
+
+    $response->assertStatus(422);
+    $response->assertJson([
+        'error' => 'Name already taken in this group.',
+        'field' => 'name'
+    ]);
+});
+
+it('validates name format', function () {
+    $group = Group::create([
+        'id' => 'test-group-id',
+        'name' => 'Test Group',
+        'created_by_local_user_id' => 'test-user-id',
+    ]);
+
+    // Test invalid name with special characters
+    $response = $this->post("/g/{$group->id}/join", [
+        'name' => 'John@Doe!',
+        'local_user_id' => 'new-user-id'
+    ]);
+
+    $response->assertStatus(422);
+    $response->assertSessionHasErrors(['name']);
+});
+
+it('validates name length', function () {
+    $group = Group::create([
+        'id' => 'test-group-id',
+        'name' => 'Test Group',
+        'created_by_local_user_id' => 'test-user-id',
+    ]);
+
+    // Test name too short
+    $response = $this->post("/g/{$group->id}/join", [
+        'name' => 'J',
+        'local_user_id' => 'new-user-id'
+    ]);
+
+    $response->assertStatus(422);
+    $response->assertSessionHasErrors(['name']);
+
+    // Test name too long
+    $response = $this->post("/g/{$group->id}/join", [
+        'name' => str_repeat('A', 41),
+        'local_user_id' => 'new-user-id'
+    ]);
+
+    $response->assertStatus(422);
+    $response->assertSessionHasErrors(['name']);
+});
+
+it('can update existing member name', function () {
+    $group = Group::create([
+        'id' => 'test-group-id',
+        'name' => 'Test Group',
+        'created_by_local_user_id' => 'test-user-id',
+    ]);
+
+    // Create a member
+    $member = GroupMember::create([
+        'group_id' => $group->id,
+        'local_user_id' => 'existing-user-id',
+        'name' => 'John Doe',
+        'joined_at' => now(),
+    ]);
+
+    $response = $this->post("/g/{$group->id}/join", [
+        'name' => 'Jane Smith',
+        'local_user_id' => 'existing-user-id'
+    ]);
+
+    $response->assertStatus(200);
+    $response->assertJson([
+        'success' => true,
+        'message' => 'Name updated successfully.'
+    ]);
+
+    $this->assertDatabaseHas('group_members', [
+        'group_id' => $group->id,
+        'local_user_id' => 'existing-user-id',
+        'name' => 'Jane Smith',
+    ]);
+});
+
+it('can check member status', function () {
+    $group = Group::create([
+        'id' => 'test-group-id',
+        'name' => 'Test Group',
+        'created_by_local_user_id' => 'test-user-id',
+    ]);
+
+    // Test non-member
+    $response = $this->post("/g/{$group->id}/member-status", [
+        'local_user_id' => 'non-member-id'
+    ]);
+
+    $response->assertStatus(200);
+    $response->assertJson([
+        'is_member' => false,
+        'member' => null
+    ]);
+
+    // Create a member
+    $member = GroupMember::create([
+        'group_id' => $group->id,
+        'local_user_id' => 'member-id',
+        'name' => 'John Doe',
+        'joined_at' => now(),
+    ]);
+
+    // Test member
+    $response = $this->post("/g/{$group->id}/member-status", [
+        'local_user_id' => 'member-id'
+    ]);
+
+    $response->assertStatus(200);
+    $response->assertJson([
+        'is_member' => true,
+    ]);
+    $response->assertJsonStructure([
+        'member' => ['id', 'group_id', 'local_user_id', 'name', 'joined_at']
+    ]);
 });

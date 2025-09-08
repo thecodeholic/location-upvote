@@ -1,5 +1,13 @@
 import { Head } from '@inertiajs/react';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { getOrCreateLocalUserId, getGroupMemberData, saveGroupMemberData, validateName, GroupMemberData } from '../lib/localStorage';
+
+// Extend window interface for timeout
+declare global {
+    interface Window {
+        nameCheckTimeout?: NodeJS.Timeout;
+    }
+}
 
 interface Group {
     id: string;
@@ -14,6 +22,34 @@ interface GroupProps {
 
 export default function Group({ group }: GroupProps) {
     const [showCopied, setShowCopied] = useState(false);
+    const [isJoined, setIsJoined] = useState(false);
+    const [memberData, setMemberData] = useState<GroupMemberData | null>(null);
+    const [showJoinForm, setShowJoinForm] = useState(false);
+    const [name, setName] = useState('');
+    const [nameError, setNameError] = useState('');
+    const [isLoading, setIsLoading] = useState(false);
+    const [isCheckingName, setIsCheckingName] = useState(false);
+    const [localUserId] = useState(() => getOrCreateLocalUserId());
+
+    // Check if user is already a member on component mount
+    useEffect(() => {
+        const existingMemberData = getGroupMemberData(group.id);
+        if (existingMemberData) {
+            setMemberData(existingMemberData);
+            setIsJoined(true);
+        } else {
+            setShowJoinForm(true);
+        }
+    }, [group.id]);
+
+    // Cleanup timeout on unmount
+    useEffect(() => {
+        return () => {
+            if (window.nameCheckTimeout) {
+                clearTimeout(window.nameCheckTimeout);
+            }
+        };
+    }, []);
 
     const copyLink = async () => {
         const url = window.location.href;
@@ -24,6 +60,127 @@ export default function Group({ group }: GroupProps) {
         } catch (err) {
             console.error('Failed to copy: ', err);
         }
+    };
+
+    const checkNameAvailability = async (nameToCheck: string) => {
+        if (!nameToCheck.trim()) return;
+
+        setIsCheckingName(true);
+        setNameError('');
+
+        const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+        console.log('Name check CSRF Token:', csrfToken);
+
+        try {
+            const response = await fetch(`/g/${group.id}/check-name`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken || '',
+                },
+                body: JSON.stringify({ name: nameToCheck }),
+            });
+
+            if (!response.ok) {
+                const errorData = await response.json().catch(() => ({ error: 'Network error' }));
+                console.error('Name check failed:', errorData);
+                return;
+            }
+
+            const data = await response.json();
+
+            console.log('Name check response:', response.status, data);
+
+            if (!data.available) {
+                setNameError(data.message);
+            }
+        } catch (error) {
+            console.error('Failed to check name availability:', error);
+        } finally {
+            setIsCheckingName(false);
+        }
+    };
+
+    const handleNameChange = (value: string) => {
+        setName(value);
+        setNameError('');
+
+        // Clear any existing timeout
+        if (window.nameCheckTimeout) {
+            clearTimeout(window.nameCheckTimeout);
+        }
+
+        // Debounce name checking
+        window.nameCheckTimeout = setTimeout(() => {
+            if (value.trim()) {
+                checkNameAvailability(value);
+            }
+        }, 500);
+    };
+
+    const handleJoin = async () => {
+        const trimmedName = name.trim();
+        const validation = validateName(trimmedName);
+
+        if (!validation.isValid) {
+            setNameError(validation.error || 'Invalid name');
+            return;
+        }
+
+        setIsLoading(true);
+        setNameError('');
+
+        const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+        console.log('CSRF Token:', csrfToken);
+
+        try {
+            const response = await fetch(`/g/${group.id}/join`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken || '',
+                },
+                body: JSON.stringify({
+                    name: trimmedName,
+                    local_user_id: localUserId,
+                }),
+            });
+
+            if (!response.ok) {
+                const errorData = await response.json().catch(() => ({ error: 'Network error' }));
+                throw new Error(errorData.error || `HTTP ${response.status}: ${response.statusText}`);
+            }
+
+            const data = await response.json();
+
+            console.log('Join response:', response.status, data);
+
+            if (data.success) {
+                const memberData: GroupMemberData = {
+                    groupId: group.id,
+                    localUserId: localUserId,
+                    name: trimmedName,
+                    joinedAt: data.member.joined_at,
+                };
+
+                saveGroupMemberData(memberData);
+                setMemberData(memberData);
+                setIsJoined(true);
+                setShowJoinForm(false);
+            } else {
+                setNameError(data.error || 'Failed to join group');
+            }
+        } catch (error) {
+            console.error('Failed to join group:', error);
+            setNameError(`Failed to join group: ${error.message || 'Please try again.'}`);
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
+    const handleChangeName = () => {
+        setShowJoinForm(true);
+        setName(memberData?.name || '');
     };
 
     return (
@@ -147,6 +304,103 @@ export default function Group({ group }: GroupProps) {
                                         </div>
                                     </div>
                                 </div>
+
+                                {/* Join Form or Member Status */}
+                                {showJoinForm && !isJoined && (
+                                    <div className="bg-gradient-to-r from-indigo-500 to-purple-600 rounded-2xl p-6 text-white">
+                                        <div className="flex items-center mb-4">
+                                            <div className="w-8 h-8 bg-white/20 rounded-lg flex items-center justify-center mr-3">
+                                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                                                </svg>
+                                            </div>
+                                            <h3 className="text-lg font-semibold">Join This Group</h3>
+                                        </div>
+
+                                        <div className="space-y-4">
+                                            <div>
+                                                <label htmlFor="name" className="block text-sm font-medium text-indigo-100 mb-2">
+                                                    Your name
+                                                </label>
+                                                <input
+                                                    type="text"
+                                                    id="name"
+                                                    value={name}
+                                                    onChange={(e) => handleNameChange(e.target.value)}
+                                                    placeholder="Enter your display name"
+                                                    className="w-full px-4 py-3 bg-white/20 border border-white/30 rounded-xl text-white placeholder-indigo-200 focus:outline-none focus:ring-2 focus:ring-white/50 focus:border-transparent"
+                                                    disabled={isLoading}
+                                                />
+                                                {nameError && (
+                                                    <p className="mt-2 text-sm text-red-200 flex items-center">
+                                                        <svg className="w-4 h-4 mr-1" fill="currentColor" viewBox="0 0 20 20">
+                                                            <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
+                                                        </svg>
+                                                        {nameError}
+                                                    </p>
+                                                )}
+                                                {isCheckingName && (
+                                                    <p className="mt-2 text-sm text-indigo-200 flex items-center">
+                                                        <svg className="animate-spin w-4 h-4 mr-1" fill="none" viewBox="0 0 24 24">
+                                                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                                                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                                                        </svg>
+                                                        Checking availability...
+                                                    </p>
+                                                )}
+                                            </div>
+
+                                            <button
+                                                onClick={handleJoin}
+                                                disabled={isLoading || !name.trim() || !!nameError}
+                                                className="w-full bg-white text-indigo-600 font-semibold py-3 px-6 rounded-xl hover:bg-indigo-50 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 flex items-center justify-center"
+                                            >
+                                                {isLoading ? (
+                                                    <>
+                                                        <svg className="animate-spin w-5 h-5 mr-2" fill="none" viewBox="0 0 24 24">
+                                                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                                                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                                                        </svg>
+                                                        Joining...
+                                                    </>
+                                                ) : (
+                                                    'Join Group'
+                                                )}
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Member Status */}
+                                {isJoined && memberData && (
+                                    <div className="bg-gradient-to-r from-green-500 to-emerald-600 rounded-2xl p-6 text-white">
+                                        <div className="flex items-center justify-between mb-4">
+                                            <div className="flex items-center">
+                                                <div className="w-8 h-8 bg-white/20 rounded-lg flex items-center justify-center mr-3">
+                                                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                                                    </svg>
+                                                </div>
+                                                <div>
+                                                    <h3 className="text-lg font-semibold">Joined Successfully!</h3>
+                                                    <p className="text-green-100 text-sm">You're now part of this group</p>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div className="bg-white/20 rounded-xl p-4 mb-4">
+                                            <p className="text-sm text-green-100 mb-1">Joined as:</p>
+                                            <p className="text-xl font-semibold">{memberData.name}</p>
+                                        </div>
+
+                                        <button
+                                            onClick={handleChangeName}
+                                            className="text-green-100 hover:text-white text-sm font-medium underline transition-colors duration-200"
+                                        >
+                                            Change name
+                                        </button>
+                                    </div>
+                                )}
                             </div>
 
                             {/* Quick Actions Sidebar */}
