@@ -14,7 +14,7 @@ class GroupController extends Controller
     public function store(Request $request)
     {
         $request->validate([
-            'name' => 'required|string|min:2|max:60',
+            'name' => 'required|string|min:2|max:60|regex:/^[\p{L}\p{N}\s\-_]+$/u',
         ]);
 
         // Trim and collapse excess spaces

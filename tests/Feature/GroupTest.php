@@ -246,7 +246,10 @@ it('validates name format', function () {
     ]);
 
     $response->assertStatus(422);
-    $response->assertSessionHasErrors(['name']);
+    $response->assertJson([
+        'error' => 'Name can only contain letters, numbers, spaces, hyphens, and underscores',
+        'field' => 'name'
+    ]);
 });
 
 it('validates name length', function () {
@@ -263,7 +266,10 @@ it('validates name length', function () {
     ]);
 
     $response->assertStatus(422);
-    $response->assertSessionHasErrors(['name']);
+    $response->assertJson([
+        'error' => 'Name must be between 2 and 40 characters',
+        'field' => 'name'
+    ]);
 
     // Test name too long
     $response = $this->post("/g/{$group->id}/join", [
@@ -272,7 +278,10 @@ it('validates name length', function () {
     ]);
 
     $response->assertStatus(422);
-    $response->assertSessionHasErrors(['name']);
+    $response->assertJson([
+        'error' => 'Name must be between 2 and 40 characters',
+        'field' => 'name'
+    ]);
 });
 
 it('can update existing member name', function () {

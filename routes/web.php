@@ -1,7 +1,6 @@
 <?php
 
 use App\Http\Controllers\GroupController;
-use Exception;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -48,12 +47,29 @@ Route::post('/g/{id}/check-name', function (Request $request, $id) {
 
 Route::post('/g/{id}/join', function (Request $request, $id) {
     try {
-        $name = trim($request->input('name', ''));
+        $name = $request->input('name', '');
         $localUserId = $request->input('local_user_id', '');
+        $trimmedName = trim($name);
 
-        if (empty($name) || empty($localUserId)) {
+        if (empty($trimmedName) || empty($localUserId)) {
             return response()->json([
                 'error' => 'Name and local user ID are required',
+                'field' => 'name'
+            ], 422);
+        }
+
+        // Validate name length (using trimmed length like JavaScript)
+        if (strlen($trimmedName) < 2 || strlen($trimmedName) > 40) {
+            return response()->json([
+                'error' => 'Name must be between 2 and 40 characters',
+                'field' => 'name'
+            ], 422);
+        }
+
+        // Validate name characters (letters, numbers, spaces, hyphens, underscores)
+        if (!preg_match('/^[\p{L}\p{N}\s\-_]+$/u', $trimmedName)) {
+            return response()->json([
+                'error' => 'Name can only contain letters, numbers, spaces, hyphens, and underscores',
                 'field' => 'name'
             ], 422);
         }
@@ -66,7 +82,7 @@ Route::post('/g/{id}/join', function (Request $request, $id) {
 
         // Check if name is already taken
         $nameExists = \App\Models\GroupMember::where('group_id', $id)
-            ->where('name', $name)
+            ->where('name', $trimmedName)
             ->exists();
 
         if ($nameExists) {
@@ -83,7 +99,7 @@ Route::post('/g/{id}/join', function (Request $request, $id) {
 
         if ($existingMember) {
             // Update existing member's name
-            $existingMember->update(['name' => $name]);
+            $existingMember->update(['name' => $trimmedName]);
             return response()->json([
                 'success' => true,
                 'member' => $existingMember,
@@ -95,7 +111,7 @@ Route::post('/g/{id}/join', function (Request $request, $id) {
         $member = \App\Models\GroupMember::create([
             'group_id' => $id,
             'local_user_id' => $localUserId,
-            'name' => $name,
+            'name' => $trimmedName,
             'joined_at' => now(),
         ]);
 
