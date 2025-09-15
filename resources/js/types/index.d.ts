@@ -19,3 +19,19 @@ export interface User {
     updated_at: string;
     [key: string]: unknown; // This allows for additional properties...
 }
+
+export interface Location {
+    id: number;
+    group_id: string;
+    name: string;
+    latitude: number;
+    longitude: number;
+    added_by_local_user_id: string;
+    created_at: string;
+}
+
+export interface LocationFormData {
+    name: string;
+    latitude: string; // String to handle input validation
+    longitude: string; // String to handle input validation
+}

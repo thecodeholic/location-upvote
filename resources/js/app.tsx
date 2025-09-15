@@ -17,6 +17,10 @@ window.route = (name: string, params: any = {}) => {
         'home': '/',
         'groups.store': '/groups',
         'groups.show': (params: any) => `/g/${params.id}`,
+        'locations.store': '/locations',
+        'locations.index': (params: any) => `/groups/${params.groupId}/locations`,
+        'locations.destroy': (params: any) => `/locations/${params.id}`,
+        'groups.events': (params: any) => `/groups/${params.groupId}/events`,
     };
 
     const route = routes[name as keyof typeof routes];

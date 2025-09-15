@@ -38,7 +38,7 @@ class GroupController extends Controller
 
     public function show($id)
     {
-        $group = Group::find($id);
+        $group = Group::with('locations')->find($id);
 
         if (!$group) {
             return Inertia::render('GroupNotFound');

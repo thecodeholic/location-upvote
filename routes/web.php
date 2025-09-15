@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\GroupController;
+use App\Http\Controllers\LocationController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -153,4 +154,56 @@ Route::post('/g/{id}/member-status', function (Request $request, $id) {
         return response()->json(['error' => 'Server error: ' . $e->getMessage()], 500);
     }
 })->name('groups.member-status');
+
+// Location routes
+Route::post('/locations', [LocationController::class, 'store'])->name('locations.store');
+Route::get('/groups/{groupId}/locations', [LocationController::class, 'index'])->name('locations.index');
+Route::delete('/locations/{id}', [LocationController::class, 'destroy'])->name('locations.destroy');
+
+// Real-time updates
+Route::get('/groups/{groupId}/events', function ($groupId) {
+    $group = \App\Models\Group::find($groupId);
+    if (!$group) {
+        return response('Group not found', 404);
+    }
+
+    return response()->stream(function () use ($groupId) {
+        $lastLocationId = 0;
+
+        while (true) {
+            $locations = \App\Models\Location::where('group_id', $groupId)
+                ->where('id', '>', $lastLocationId)
+                ->orderBy('id')
+                ->get();
+
+            if ($locations->count() > 0) {
+                $lastLocationId = $locations->max('id');
+                echo "data: " . json_encode(['type' => 'locations', 'locations' => $locations]) . "\n\n";
+            }
+
+            // Check for deleted locations
+            $deletedLocations = \App\Models\Location::onlyTrashed()
+                ->where('group_id', $groupId)
+                ->where('id', '>', $lastLocationId)
+                ->pluck('id')
+                ->toArray();
+
+            if (!empty($deletedLocations)) {
+                echo "data: " . json_encode(['type' => 'deleted', 'location_ids' => $deletedLocations]) . "\n\n";
+            }
+
+            if (connection_aborted()) {
+                break;
+            }
+
+            sleep(2); // Check every 2 seconds
+        }
+    }, 200, [
+        'Content-Type' => 'text/event-stream',
+        'Cache-Control' => 'no-cache',
+        'Connection' => 'keep-alive',
+        'Access-Control-Allow-Origin' => '*',
+        'Access-Control-Allow-Headers' => 'Cache-Control',
+    ]);
+})->name('groups.events');
 
